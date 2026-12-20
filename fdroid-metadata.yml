@@ -1,0 +1,26 @@
+Categories:
+  - System
+License: GPL-3.0-only
+WebSite: https://github.com/DroidFreak32/BootDroid
+SourceCode: https://github.com/DroidFreak32/BootDroid
+IssueTracker: https://github.com/DroidFreak32/BootDroid/issues
+Changelog: https://github.com/DroidFreak32/BootDroid/releases
+
+AutoName: BootDroid
+Name: BootDroid
+Summary: Host bootable ISO/IMG drives over USB ConfigFS
+Description: |
+  Turn a rooted Android phone (KernelSU, Magisk, or APatch) into a bootable USB
+  drive or CD-ROM over Linux USB ConfigFS without legacy /sys/class/android_usb
+  kernel patches.
+
+  Features:
+  * Host ISO, IMG, BIN, or RAW images as CD-ROM, writable USB, or read-only USB
+  * Multi-LUN support: host up to 4 drives simultaneously
+  * Built-in 5.8 MB hybrid GRUB test ISO for Legacy BIOS and UEFI verification
+  * In-app downloader for official Linux & rescue ISOs with SHA-256 verification
+  * Create blank sparse USB images formatted as FAT32, exFAT, ext4, or raw
+  * Clean Material 3 UI with Material You and pure AMOLED black themes
+
+  Requires Android 10+, root access, and a kernel with
+  CONFIG_USB_CONFIGFS_MASS_STORAGE enabled (standard on GKI kernels).
