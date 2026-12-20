@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/icon.svg" alt="BootDroid icon" width="96" height="96" />
+</p>
+
 # BootDroid
 
 **BootDroid** (`win.droidfreak32.bootdroid`) is a modern, open-source Android app for turning your rooted phone into a bootable USB drive or CD-ROM over **Linux USB ConfigFS** (designed for **KernelSU**, and also compatible with Magisk and APatch on Android 10–15+ / GKI 5.x–6.x).
