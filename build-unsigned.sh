@@ -2,7 +2,7 @@
 # Builds an unsigned release APK for this app (no secrets or PII).
 # Builder image profile: selects android-builder:unsigned-sdk-${SDK_VERSION}-jdk${JDK_VERSION}${NDK:+-ndk}
 # (must match a pre-built entry in fdroid-ops/builders/profiles.json).
-SDK_VERSION="37.0"
+SDK_VERSION="37.1"
 JDK_VERSION="21"
 # NDK="1"                                             # Uncomment to use the -ndk image (e.g. WireGuard)
 

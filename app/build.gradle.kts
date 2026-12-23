@@ -6,7 +6,11 @@ plugins {
 
 android {
   namespace = "win.droidfreak32.bootdroid"
-  compileSdk = 37
+  compileSdk {
+    version = release(37) {
+      minorApiLevel = 1
+    }
+  }
   defaultConfig {
     applicationId = "win.droidfreak32.bootdroid"
     minSdk = 29
