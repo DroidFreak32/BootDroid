@@ -15,6 +15,13 @@ import win.droidfreak32.bootdroid.core.download.DistroEntry
 import win.droidfreak32.bootdroid.core.download.DownloadProgress
 import win.droidfreak32.bootdroid.core.download.IsoDownloader
 import win.droidfreak32.bootdroid.core.root.ProcessRootShell
+import win.droidfreak32.bootdroid.core.sdcard.FlashOsImage
+import win.droidfreak32.bootdroid.core.sdcard.FlashProgress
+import win.droidfreak32.bootdroid.core.sdcard.FlashResultBanner
+import win.droidfreak32.bootdroid.core.sdcard.FlashStage
+import win.droidfreak32.bootdroid.core.sdcard.RaspberryPiOsCatalog
+import win.droidfreak32.bootdroid.core.sdcard.SdCardDevice
+import win.droidfreak32.bootdroid.core.sdcard.SdCardFlasher
 import win.droidfreak32.bootdroid.core.usb.BlankImageFilesystem
 import win.droidfreak32.bootdroid.core.usb.BootTestInstaller
 import win.droidfreak32.bootdroid.core.usb.ConfigFsGadgetController
@@ -25,6 +32,7 @@ import win.droidfreak32.bootdroid.core.usb.PathNormalizer
 import win.droidfreak32.bootdroid.data.AppPreferences
 import win.droidfreak32.bootdroid.data.AppThemeMode
 import win.droidfreak32.bootdroid.service.DownloadForegroundService
+import win.droidfreak32.bootdroid.service.FlashForegroundService
 import win.droidfreak32.bootdroid.service.HostingForegroundService
 
 data class BootDroidUiState(
@@ -41,6 +49,14 @@ data class BootDroidUiState(
     val amoledBlack: Boolean = false,
     val onboardingCompleted: Boolean = false,
     val activeDownload: DownloadProgress? = null,
+    val sdCards: List<SdCardDevice> = emptyList(),
+    val isScanningSdCards: Boolean = false,
+    val selectedSdCardName: String? = null,
+    val rpiOsImages: List<FlashOsImage> = emptyList(),
+    val isLoadingRpiCatalog: Boolean = false,
+    val rpiCatalogError: String? = null,
+    val activeFlash: FlashProgress? = null,
+    val lastFlashResult: FlashResultBanner? = null,
     val snackbarMessage: String? = null,
 )
 
@@ -53,7 +69,9 @@ class BootDroidViewModel(
     private val controller = ConfigFsGadgetController(rootShell)
     private val downloader = IsoDownloader(application, rootShell)
     private val bootTestInstaller = BootTestInstaller(application, rootShell)
+    private val sdCardFlasher = SdCardFlasher(application, rootShell)
     private var downloadJob: Job? = null
+    private var flashJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         BootDroidUiState(
@@ -77,6 +95,11 @@ class BootDroidViewModel(
         viewModelScope.launch {
             DownloadForegroundService.cancelEvents.collect {
                 cancelDownload()
+            }
+        }
+        viewModelScope.launch {
+            FlashForegroundService.cancelEvents.collect {
+                cancelFlash()
             }
         }
         refresh()
@@ -495,6 +518,207 @@ class BootDroidViewModel(
         downloadJob?.cancel()
         downloadJob = null
         DownloadForegroundService.stop(getApplication())
+    }
+
+    fun refreshSdCards() {
+        if (_uiState.value.isScanningSdCards) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isScanningSdCards = true) }
+            val result = sdCardFlasher.listSdCards()
+            result.fold(
+                onSuccess = { cards ->
+                    _uiState.update { state ->
+                        val keepSelected = state.selectedSdCardName?.takeIf { sel ->
+                            cards.any { it.blockName == sel }
+                        }
+                        state.copy(
+                            isScanningSdCards = false,
+                            sdCards = cards,
+                            selectedSdCardName = keepSelected ?: cards.firstOrNull()?.blockName,
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isScanningSdCards = false,
+                            snackbarMessage = error.message ?: "Could not scan SD cards",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun selectSdCard(card: SdCardDevice) {
+        _uiState.update { it.copy(selectedSdCardName = card.blockName) }
+    }
+
+    fun dismissFlashResult() {
+        _uiState.update { it.copy(lastFlashResult = null) }
+    }
+
+    fun loadRaspberryPiOsCatalog() {
+        if (_uiState.value.isLoadingRpiCatalog) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingRpiCatalog = true, rpiCatalogError = null) }
+            val result = RaspberryPiOsCatalog.fetchImages()
+            result.fold(
+                onSuccess = { images ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingRpiCatalog = false,
+                            rpiOsImages = images,
+                            rpiCatalogError = null,
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingRpiCatalog = false,
+                            rpiCatalogError = error.message ?: "Could not reach Raspberry Pi servers",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun flashRaspberryPiOs(
+        image: FlashOsImage,
+        target: SdCardDevice,
+        verifyAfterFlash: Boolean,
+    ) {
+        launchFlashOperation(
+            title = image.name,
+            target = target,
+            verified = verifyAfterFlash && image.extractSha256 != null && image.extractSizeBytes != null,
+        ) { onProgress ->
+            sdCardFlasher.downloadAndFlash(
+                image = image,
+                target = target,
+                verifyAfterFlash = verifyAfterFlash,
+                onProgress = onProgress,
+            )
+        }
+    }
+
+    fun flashLocalImageToSd(
+        image: DiskImage,
+        target: SdCardDevice,
+    ) {
+        val format = SdCardFlasher.detectCompressionFormat(image.name)
+        val rawSize = if (format == SdCardFlasher.Companion.CompressionFormat.RAW) image.sizeBytes else null
+        launchFlashOperation(
+            title = image.name,
+            target = target,
+            verified = false,
+        ) { onProgress ->
+            sdCardFlasher.flashLocalFile(
+                sourcePath = image.kernelPath,
+                sourceName = image.name,
+                displayTitle = image.name,
+                target = target,
+                expectedExtractSize = rawSize,
+                onProgress = onProgress,
+            )
+        }
+    }
+
+    private fun launchFlashOperation(
+        title: String,
+        target: SdCardDevice,
+        verified: Boolean,
+        operation: suspend ((FlashProgress) -> Unit) -> Result<Unit>,
+    ) {
+        if (flashJob?.isActive == true) {
+            _uiState.update { it.copy(snackbarMessage = "A flash operation is already in progress") }
+            return
+        }
+        val ctx = getApplication<Application>()
+        var lastNotifMs = 0L
+        var lastStage: FlashStage? = null
+        var cancelled = false
+
+        _uiState.update { it.copy(lastFlashResult = null) }
+        FlashForegroundService.start(ctx, title = title, statusText = "Starting…")
+
+        flashJob = viewModelScope.launch {
+            try {
+                val result = operation { progress ->
+                    if (cancelled) return@operation
+                    _uiState.update { it.copy(activeFlash = progress) }
+                    val now = System.currentTimeMillis()
+                    if (progress.stage != lastStage || now - lastNotifMs >= 500L || progress.bytesProcessed == 0L) {
+                        lastStage = progress.stage
+                        lastNotifMs = now
+                        FlashForegroundService.update(
+                            context = ctx,
+                            title = progress.title,
+                            statusText = progress.statusText,
+                            processed = progress.bytesProcessed,
+                            total = progress.totalBytes,
+                        )
+                    }
+                }
+                result.fold(
+                    onSuccess = {
+                        val detail = if (verified) {
+                            "Written and checksum-verified on ${target.displayName} (${target.blockPath}). Safe to remove SD card."
+                        } else {
+                            "Written to ${target.displayName} (${target.blockPath}). Safe to remove SD card."
+                        }
+                        FlashForegroundService.complete(ctx, title = title, message = detail, success = true)
+                        _uiState.update {
+                            it.copy(
+                                activeFlash = null,
+                                lastFlashResult = FlashResultBanner(
+                                    title = title,
+                                    targetName = target.displayName,
+                                    isSuccess = true,
+                                    detail = detail,
+                                ),
+                                snackbarMessage = "Flashed $title to ${target.displayName}",
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        val detail = error.message ?: "Flashing failed"
+                        FlashForegroundService.complete(ctx, title = title, message = detail, success = false)
+                        _uiState.update {
+                            it.copy(
+                                activeFlash = null,
+                                lastFlashResult = FlashResultBanner(
+                                    title = title,
+                                    targetName = target.displayName,
+                                    isSuccess = false,
+                                    detail = detail,
+                                ),
+                                snackbarMessage = detail,
+                            )
+                        }
+                    },
+                )
+            } catch (_: CancellationException) {
+                cancelled = true
+                FlashForegroundService.stop(ctx)
+                _uiState.update {
+                    it.copy(
+                        activeFlash = null,
+                        snackbarMessage = "Flashing cancelled",
+                    )
+                }
+            } finally {
+                flashJob = null
+                refreshSdCards()
+            }
+        }
+    }
+
+    fun cancelFlash() {
+        flashJob?.cancel()
+        FlashForegroundService.stop(getApplication())
     }
 
     fun installBootTestImage(targetDirectory: String? = null) {

@@ -5,6 +5,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SdCard
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -30,6 +31,7 @@ import win.droidfreak32.bootdroid.core.usb.ConfigFsGadgetController
 import win.droidfreak32.bootdroid.ui.components.CreateImageDialog
 import win.droidfreak32.bootdroid.ui.components.DownloadDistroSheet
 import win.droidfreak32.bootdroid.ui.components.HostImageSheet
+import win.droidfreak32.bootdroid.ui.screens.FlashSdScreen
 import win.droidfreak32.bootdroid.ui.screens.ImagesScreen
 import win.droidfreak32.bootdroid.ui.screens.OnboardingScreen
 import win.droidfreak32.bootdroid.ui.screens.SettingsScreen
@@ -40,6 +42,7 @@ private enum class AppTab(
     val icon: ImageVector,
 ) {
     IMAGES("Images", Icons.Rounded.Album),
+    FLASH_SD("Flash SD", Icons.Rounded.SdCard),
     SETTINGS("Settings", Icons.Rounded.Settings),
 }
 
@@ -88,6 +91,7 @@ fun BootDroidApp(
                         Text(
                             text = when (currentTab) {
                                 AppTab.IMAGES -> "BootDroid"
+                                AppTab.FLASH_SD -> "Flash SD Card"
                                 AppTab.SETTINGS -> "Settings"
                             },
                         )
@@ -105,8 +109,17 @@ fun BootDroidApp(
                             }
                         }
                         IconButton(
-                            onClick = { viewModel.refresh() },
-                            enabled = !uiState.isBusy,
+                            onClick = {
+                                if (currentTab == AppTab.FLASH_SD) {
+                                    viewModel.refreshSdCards()
+                                    if (uiState.rpiOsImages.isEmpty()) {
+                                        viewModel.loadRaspberryPiOsCatalog()
+                                    }
+                                } else {
+                                    viewModel.refresh()
+                                }
+                            },
+                            enabled = !uiState.isBusy && uiState.activeFlash == null,
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
@@ -154,6 +167,22 @@ fun BootDroidApp(
                     onDownloadClick = { showDownloadSheet = true },
                     onCancelDownload = { viewModel.cancelDownload() },
                     onCreateBlankClick = { showCreateDialog = true },
+                )
+
+                AppTab.FLASH_SD -> FlashSdScreen(
+                    uiState = uiState,
+                    innerPadding = innerPadding,
+                    onRefreshSdCards = { viewModel.refreshSdCards() },
+                    onLoadRpiCatalog = { viewModel.loadRaspberryPiOsCatalog() },
+                    onSelectSdCard = { viewModel.selectSdCard(it) },
+                    onFlashRpiOs = { image, card, verify ->
+                        viewModel.flashRaspberryPiOs(image, card, verify)
+                    },
+                    onFlashLocalImage = { image, card ->
+                        viewModel.flashLocalImageToSd(image, card)
+                    },
+                    onCancelFlash = { viewModel.cancelFlash() },
+                    onDismissResult = { viewModel.dismissFlashResult() },
                 )
 
                 AppTab.SETTINGS -> SettingsScreen(
